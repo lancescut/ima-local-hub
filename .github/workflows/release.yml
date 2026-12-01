@@ -41,13 +41,15 @@ jobs:
           $signature = Get-AuthenticodeSignature innosetup.exe
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -ne $inno.signer) { throw 'Inno Setup 签名或签发者校验失败' }
           Start-Process .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-      - name: Build Setup.exe
-        shell: cmd
-        run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ImaLocalHub.iss'
+      - name: Build Setup.exe (version from package.json, with .sha256)
+        shell: pwsh
+        run: ./scripts/build-win.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-setup
-          path: dist/ImaLocalHub-Setup-*.exe
+          path: |
+            dist/ImaLocalHub-Setup-*.exe
+            dist/ImaLocalHub-Setup-*.exe.sha256
 
   macos:
     name: macOS dmg (${{ matrix.arch }})
@@ -57,6 +59,15 @@ jobs:
         arch: [arm64, x64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Run regression tests with the locked runtime (arm64 runner)
+        if: matrix.arch == 'arm64'
+        run: |
+          NODE_VERSION=$(node -p "require('./installer/runtime.json').version")
+          ARCHIVE="node-v${NODE_VERSION}-darwin-arm64.tar.gz"
+          curl -fsSL -o "/tmp/$ARCHIVE" "https://nodejs.org/dist/v${NODE_VERSION}/$ARCHIVE"
+          node scripts/verify-runtime.js "$ARCHIVE" "/tmp/$ARCHIVE"
+          tar -xzf "/tmp/$ARCHIVE" -C /tmp
+          "/tmp/node-v${NODE_VERSION}-darwin-arm64/bin/node" test/run-all.js
       - name: Build dmg
         run: |
           chmod +x installer/macos/build-dmg.sh
@@ -66,7 +77,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-dmg-${{ matrix.arch }}
-          path: ImaLocalHub-*-macos-*.dmg
+          path: |
+            ImaLocalHub-*-macos-*.dmg
+            ImaLocalHub-*-macos-*.dmg.sha256
 
   release:
     name: Create Release

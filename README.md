@@ -86,6 +86,8 @@ node scripts/scan-secrets.js # 可达 Git 历史及当前文件的指定凭证�
 node test/test-ui.cjs       # 需开发环境安装 playwright 和 Edge；隔离验证引导与重复窗口
 ```
 
+构建 Windows 安装包：`powershell -File scripts\build-win.ps1`。版本号唯一来源为 `package.json`，输出 `dist\ImaLocalHub-Setup-<版本>.exe` 及同名 `.sha256`；macOS 的 dmg 由 `installer/macos/build-dmg.sh` 构建，同样生成 `.sha256`。
+
 运行时需满足 `package.json` 的安全补丁基线（22.23.4 / 24.22.1 / 26.12.1 或对应分支后续版本）。Windows 源目录测试可使用 `installer\runtime-win\node.exe`。打包使用 `installer/runtime.json` 锁定版本与归档 SHA-256；发布流程运行隔离回归和凭证模式扫描后再打包。
 
 ## 已知边界（诚实说明）
@@ -100,6 +102,8 @@ node test/test-ui.cjs       # 需开发环境安装 playwright 和 Edge；隔离
 - 入口健康检查从本机发起，访问自己的 ts.net 地址时可能经 Tailscale 内部网络直达，不经过 Funnel 公网中继；「本机自检通过」不能证明外网可达，最终以 ima 实际回复为准
 - 1.1.0 新增或编辑过的模型不再秒回校验探测：慢模型或冷启动的 Ollama 在 ima 保存模型时仍可能超过 30 秒。建议先在本机「测试连接」预热模型，再到 ima 保存
 - Windows 数据目录位于 `%ProgramData%\ImaLocalHub`，同一台电脑只支持一个 Windows 用户使用；若该目录由其他账户创建，服务会拒绝写入密钥并停止
+- 安装包未做代码签名，dmg 未经 Apple 公证：Windows 首次运行可能出现 SmartScreen 提示；macOS 需在「系统设置 → 隐私与安全性」点「仍要打开」。请用发布页的 `.sha256` 核对下载文件
+- 转发到 Ollama 时默认 `keep_alive: 60m`，让模型常驻以避免 ima 请求遇到冷启动；可在后端配置 `keepAlive` 中修改。远程图片地址不会被代为下载，只支持内嵌的 base64 图片
 - 日志在每次启动服务前按大小滚动（超过 5MB 改名为 `.1`，保留 1 份）
 - 卸载时会撤销本应用创建的 Tailscale Funnel 映射；无法撤销时会提示手动运行 `tailscale funnel --https=<端口> off`
 - 安全评审的证据、范围和未验证项见 [安全评审报告](docs/安全评审报告-v1.0.1.md)

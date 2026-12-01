@@ -104,6 +104,35 @@ async function main() {
     assert.ok(!r.text.includes('�'), '不应出现替换字符');
   });
 
+  T('流式: 上游中途断开时明确提示回答不完整', async () => {
+    const r = await P('/v1/chat/completions', { key: KEY, timeoutMs: 15000, body: {
+      model: 'mock-model', stream: true,
+      messages: [{ role: 'system', content: '背景知识。'.repeat(200) }, { role: 'user', content: '__ABORT_MID__' }] } });
+    const text = sseLines(r.text).map(l => (l.choices[0] || {}).delta?.content || '').join('');
+    assert.ok(text.startsWith('前半段'));
+    assert.ok(text.includes('回答可能不完整'), '截断不能伪装成正常结束');
+    assert.ok(r.text.trim().endsWith('data: [DONE]'));
+  });
+
+  T('数组内容、图片、工具名与采样参数正确转给 Ollama', async () => {
+    const img = 'data:image/png;base64,iVBORw0KGgo=';
+    await P('/v1/chat/completions', { key: KEY, timeoutMs: 15000, body: {
+      model: 'mock-model', stream: false, top_p: 0.5, seed: 7, stop: '###', response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: '背景知识。'.repeat(200) },
+        { role: 'user', content: [{ type: 'text', text: '第一段' }, { type: 'image_url', image_url: { url: img } }, { type: 'text', text: '第二段' }] },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'mcp_knowledge_search', arguments: '{"q":"x"}' } }] },
+        { role: 'tool', tool_call_id: 'call_1', content: [{ type: 'text', text: '检索结果' }] }
+      ] } });
+    const n = mock.captured.lastNative;
+    assert.strictEqual(n.messages[1].content, '第一段\n第二段');
+    assert.deepStrictEqual(n.messages[1].images, ['iVBORw0KGgo=']);
+    assert.strictEqual(n.messages[3].tool_name, 'mcp_knowledge_search');
+    assert.strictEqual(n.messages[3].content, '检索结果');
+    assert.strictEqual(n.options.top_p, 0.5); assert.strictEqual(n.options.seed, 7);
+    assert.deepStrictEqual(n.options.stop, ['###']); assert.strictEqual(n.format, 'json');
+  });
+
   T('大请求非流式: Ollama JSON 转为 OpenAI 完整响应', async () => {
     const r = await P('/v1/chat/completions', { key: KEY, body: { model: 'mock-model', stream: false, messages: [{ role: 'user', content: 'x'.repeat(700) }] } });
     assert.strictEqual(r.status, 200);

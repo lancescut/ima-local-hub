@@ -1,5 +1,8 @@
 #define MyAppName "ImaLocalHub"
-#define MyAppVersion "1.1.0"
+; 版本号唯一来源为 package.json：请用 scripts\build-win.ps1 构建，它会传入 /DMyAppVersion。
+#ifndef MyAppVersion
+  #error 请使用 scripts\build-win.ps1 构建（版本号取自 package.json）
+#endif
 #define MyAppPublisher "lancescut"
 
 [Setup]

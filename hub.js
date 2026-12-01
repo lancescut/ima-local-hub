@@ -11,6 +11,7 @@ const { validateBackends } = require('./lib/backends');
 const { migrateModels, viewModels, prepareModel, changeModels, testModel } = require('./lib/models');
 const { createPrerequisites } = require('./lib/prerequisites');
 const { execFile } = require('child_process');
+const VERSION = require('./package.json').version;
 
 function createHub(options = {}) {
   const config = options.configStore || defaultConfigStore;
@@ -279,6 +280,10 @@ function createHub(options = {}) {
 
   async function handleUi(req, res) {
     const u = new URL(req.url, 'http://x');
+    // 禁止被其他网页嵌入（防点击劫持），不依赖浏览器是否发送 Sec-Fetch-Site。
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('content-security-policy', "frame-ancestors 'none'");
+    res.setHeader('x-content-type-options', 'nosniff');
     const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
 
     // ---- 本地管理接口防护：Host 白名单（防 DNS rebinding）+ 浏览器来源校验（防 CSRF）----
@@ -305,8 +310,9 @@ function createHub(options = {}) {
     }
 
     if (u.pathname === '/' || u.pathname === '/index.html') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(fs.readFileSync(path.join(__dirname, 'public', 'index.html')));
+      // 版本号唯一来源为 package.json；页面中的 __VERSION__ 用于静态资源缓存刷新。
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__VERSION__', VERSION));
       return;
     }
     if (u.pathname === '/app.js' || u.pathname === '/bootstrap.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }); res.end(fs.readFileSync(path.join(__dirname, 'public', u.pathname.slice(1)))); return; }
@@ -333,12 +339,12 @@ function createHub(options = {}) {
         models: viewModels(cfg),
         defaultModelId: cfg.defaultModelId,
         entrances: { tailscale: { enabled: cfg.entrances.tailscale.enabled }, cloudflared: { enabled: cfg.entrances.cloudflared.enabled, privacyAccepted: cfg.entrances.cloudflared.privacyAccepted } },
-        version: require('./package.json').version
+        version: VERSION
       });
       return;
     }
     if (/^\/api\/models\/(save|delete|default|toggle|test)$/.test(u.pathname) && req.method === 'POST') {
-      let input; try { input = JSON.parse(await readBody(req)); } catch { json(400, { error: 'bad json' }); return; }
+      const input = await readJson(req);
       if (!input || typeof input !== 'object' || Array.isArray(input)) { json(400, { error: '模型配置必须是对象' }); return; }
       if (changingEntrances) { json(409, { error: '入口配置正在进行，请等待完成' }); return; }
       const action = u.pathname.split('/').pop();
@@ -367,7 +373,7 @@ function createHub(options = {}) {
       return;
     }
     if (u.pathname === '/api/prerequisites/install' && req.method === 'POST') {
-      let input; try { input = JSON.parse(await readBody(req)); } catch { json(400, { error: 'bad json' }); return; }
+      const input = await readJson(req);
       if (changingEntrances) { json(409, { error: '入口配置正在进行，请等待完成' }); return; }
       json(202, prerequisites.startInstall(input));
       return;
@@ -384,7 +390,7 @@ function createHub(options = {}) {
     if (u.pathname === '/api/verify/arm' && req.method === 'POST') { armVerify(); json(200, { ok: true }); return; }
     if (u.pathname === '/api/key/rotate' && req.method === 'POST') {
       if (changingEntrances) { json(409, { error: '入口操作进行中，请完成后轮换密钥' }); return; }
-      let body; try { body = JSON.parse(await readBody(req) || '{}'); } catch { json(400, { error: 'bad json' }); return; }
+      const body = await readJson(req, '{}');
       if (changingEntrances) { json(409, { error: '入口操作进行中，请等待完成' }); return; }
       const which = body?.which || 'tailscale';
       if (!['tailscale', 'cloudflared'].includes(which)) { json(400, { error: 'which?' }); return; }
@@ -405,7 +411,7 @@ function createHub(options = {}) {
       return;
     }
     if (u.pathname === '/api/entrance/restart' && req.method === 'POST') {
-      let body; try { body = JSON.parse(await readBody(req) || '{}'); } catch { json(400, { error: 'bad json' }); return; }
+      const body = await readJson(req, '{}');
       if (!['tailscale', 'cloudflared'].includes(body?.which)) { json(400, { error: 'which?' }); return; }
       if (!cfg.entrances[body.which].enabled) { json(409, { error: '入口已停用，请在安装设置中明确启用' }); return; }
       if (changingEntrances || prerequisites.busy()) { json(409, { error: '安装、登录或入口操作进行中，请等待完成' }); return; }
@@ -427,12 +433,24 @@ function createHub(options = {}) {
     res.writeHead(404); res.end('not found');
   }
 
+  // 读取并解析 JSON 正文：正文过大/超时保留 413/408，只有解析失败才返回 400。
+  async function readJson(req, fallback = '') {
+    const text = await readBody(req);
+    try { return JSON.parse(text || fallback); }
+    catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+  }
   function readBody(req) {
     return new Promise((resolve, reject) => {
-      const chunks = []; let size = 0;
-      const timer = setTimeout(() => { reject(Object.assign(new Error('请求正文超时'), { status: 408 })); req.destroy(); }, 10000);
+      const chunks = []; let size = 0, failed = false;
+      // 先让调用方写出 408/413 响应，再断开仍在上传的连接；立即 destroy 会让客户端只看到连接被重置。
+      const fail = (message, status) => {
+        failed = true; done(); chunks.length = 0;
+        reject(Object.assign(new Error(message), { status }));
+        setTimeout(() => req.destroy(), 1000).unref();
+      };
+      const timer = setTimeout(() => fail('请求正文超时', 408), 10000);
       const done = () => clearTimeout(timer);
-      req.on('data', d => { size += d.length; if (size > 65536) { done(); reject(Object.assign(new Error('管理请求超过 64KB'), { status: 413 })); req.destroy(); } else chunks.push(d); });
+      req.on('data', d => { if (failed) return; size += d.length; if (size > 65536) fail('管理请求超过 64KB', 413); else chunks.push(d); });
       req.on('end', () => { done(); resolve(Buffer.concat(chunks).toString('utf8')); });
       req.on('error', e => { done(); reject(e); }); req.on('aborted', () => { done(); reject(new Error('请求已断开')); });
     });

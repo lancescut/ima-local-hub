@@ -368,6 +368,27 @@ T('数据目录被其他账户抢先创建时拒绝写入密钥', () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(dir + '-x', { recursive: true, force: true }); }
 });
 
+T('管理页禁止被嵌入、版本号由 package.json 注入；超限请求收到 413 而不是连接重置', () => fixture(async ({ uiPort }) => {
+  const page = await request(uiPort, { route: '/', method: 'GET' });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers['x-frame-options'], 'DENY');
+  assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
+  assert.ok(!page.text.includes('__VERSION__')); assert.ok(page.text.includes(`?v=${require('../package.json').version}`));
+  const big = await request(uiPort, { route: '/api/key/rotate', body: JSON.stringify({ pad: 'x'.repeat(70 * 1024) }) });
+  assert.equal(big.status, 413);
+}));
+
+T('配置文件被短暂占用时重试替换，其他错误立即报告', () => {
+  const { renameWithRetry } = require('../lib/config');
+  let calls = 0;
+  renameWithRetry('a', 'b', () => { if (++calls < 3) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+  assert.equal(calls, 3);
+  calls = 0;
+  assert.throws(() => renameWithRetry('a', 'b', () => { calls++; throw Object.assign(new Error('nope'), { code: 'ENOENT' }); }), /nope/);
+  assert.equal(calls, 1);
+  assert.throws(() => renameWithRetry('a', 'b', () => { throw Object.assign(new Error('locked'), { code: 'EPERM' }); }, 2), /locked/);
+});
+
 T('旧 CF 共享 Key 被撤销；仅 TS 的旧配置保留 Key；损坏配置停止启动', () => {
   const legacy = { apiKey: 'sk-review-existing-key', backends: [], ports: { ui: 18080, proxy: 18081 }, entrances: { cloudflared: { enabled: true } } };
   const cfg = normalizeConfig(legacy);
