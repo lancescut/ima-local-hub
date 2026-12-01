@@ -18,6 +18,7 @@ function createHub(options = {}) {
   const tunnels = options.tunnels || defaultTunnels;
   const cfg = options.cfg || config.load();
   migrateModels(cfg);
+  const ALERT_COOLDOWN_MS = options.alertCooldownMs ?? 30 * 60 * 1000;
   let testingModel = false;
   const LOG_LINES = [];
   const log = (m) => { const l = `[${new Date().toISOString()}] ${m}`; LOG_LINES.push(l); if (LOG_LINES.length > 500) LOG_LINES.shift(); (options.logger || console.log)(l); };
@@ -36,8 +37,13 @@ function createHub(options = {}) {
   const prerequisites = options.prerequisites || createPrerequisites({ detect,
     onRefresh: async () => { S.detectCache = await detect.detectAll(); }
   });
-  function alert(type, msg) {
-    S.alerts.unshift({ at: Date.now(), type, msg });
+  // 同类持续性告警（入口不可达、鉴权失败）在冷却期内只记日志，不重复弹系统通知。
+  const lastAlertAt = new Map();
+  function alert(type, msg, { cooldownMs = 0 } = {}) {
+    const now = Date.now();
+    if (cooldownMs && now - (lastAlertAt.get(type) ?? -Infinity) < cooldownMs) { log(`[ALERT:${type}]（冷却期内已合并）${msg}`); return; }
+    lastAlertAt.set(type, now);
+    S.alerts.unshift({ at: now, type, msg });
     if (S.alerts.length > 20) S.alerts.pop();
     log(`[ALERT:${type}] ${msg}`);
     notify('ImaLocalHub', msg);
@@ -58,14 +64,15 @@ function createHub(options = {}) {
     isEnabled: () => cfg.entrances[which].enabled === true,
     ...(which === 'cloudflared' ? { allowStreaming: false } : {}),
     logger: m => log(`[proxy] ${m}`),
-    onAuthFailure: () => alert('auth-failures', `${which === 'tailscale' ? 'Tailscale' : 'Cloudflare'} 入口出现密集鉴权失败，已提前拒绝并合并日志，请检查密钥使用情况`),
+    onAuthFailure: () => alert(`auth-failures-${which}`, `${which === 'tailscale' ? 'Tailscale' : 'Cloudflare'} 入口出现密集鉴权失败，已提前拒绝并合并日志，请检查密钥使用情况`, { cooldownMs: ALERT_COOLDOWN_MS }),
     onRequest: (info) => {
       S.stats.proxyRequests++;
       if (info.authOk && info.size >= 1000) S.stats.lastRealAt = Date.now();
       if (cfg.verify.armed && info.authOk && info.url.includes('/chat/completions') && info.size >= 1000) {
         cfg.verify.armed = false; cfg.verify.verifiedAt = Date.now();
         config.save(cfg);
-        alert('verify-ok', 'ima 已成功接通本地模型（收到真实对话请求）');
+        // 只代表请求已到达本机，后端是否成功回复须在 ima 中确认。
+        alert('verify-ok', 'ima 的对话请求已到达本机，请在 ima 中确认模型实际回复');
       }
     }
   });
@@ -94,8 +101,11 @@ function createHub(options = {}) {
         }
         const url = await tunnels.funnelUrl(cfg.entrances.tailscale.publicPort || 8443);
         const h = await tunnels.funnelHealthCheck(url, cfg.apiKey);
+        const wasOk = S.health.tailscale ? S.health.tailscale.ok : true;
         S.health.tailscale = { ...h, url, at: Date.now() };
-        if (!h.ok && cfg.installedAt) alert('funnel-down', `Tailscale 入口不可达（${h.reason}），请检查入口或手动重启`);
+        // 只在状态变化时告警：持续不可达不再每 30 秒弹一次通知。
+        if (!h.ok && wasOk && cfg.installedAt) alert('funnel-down', `Tailscale 入口本机自检失败（${h.reason}），请检查入口或手动重启`, { cooldownMs: ALERT_COOLDOWN_MS });
+        else if (h.ok && !wasOk) alert('funnel-up', 'Tailscale 入口本机自检已恢复');
       }
       if (cfg.entrances.cloudflared.enabled) {
         if (!S.cf.alive() && cfg.installedAt) {
@@ -129,6 +139,9 @@ function createHub(options = {}) {
     const finish = (s, detail, ok = true) => { s.status = ok ? 'done' : 'error'; s.detail = detail || ''; log(`[install] ${s.name}: ${s.status} ${s.detail}`); };
 
     S.install = { steps, done: false, error: null, startedAt: Date.now() };
+    // 失败时恢复的非入口设置。入口另行处理：保持与 Tailscale / cloudflared 的真实状态一致。
+    const snapshot = structuredClone({ apiKey: cfg.apiKey, verify: cfg.verify, backends: cfg.backends, defaultBackend: cfg.defaultBackend,
+      modelRoutes: cfg.modelRoutes, modelServices: cfg.modelServices, defaultModelId: cfg.defaultModelId });
     try {
       if (healthJob) await healthJob;
       // 1. 检测
@@ -172,16 +185,30 @@ function createHub(options = {}) {
         if (!det.tailscale.installed) { finish(s, '未安装 Tailscale，请先安装（官网下载）', false); throw new Error('tailscale 未安装'); }
         if (!det.tailscale.logged) { finish(s, 'Tailscale 未登录，请点击页面中的「登录 Tailscale」后重试', false); throw new Error('tailscale 未登录'); }
         const publicPort = input.publicPort || cfg.entrances.tailscale.publicPort || 8443;
-        if (cfg.entrances.tailscale.url && cfg.entrances.tailscale.publicPort && cfg.entrances.tailscale.publicPort !== publicPort) await tunnels.funnelOff(cfg.ports.proxy, cfg.entrances.tailscale.publicPort);
-        // 鉴权门先放行自检；自检失败时恢复原开关状态。
-        const wasEnabled = cfg.entrances.tailscale.enabled;
+        const previous = cfg.entrances.tailscale;
+        const portChanged = !!(previous.url && previous.publicPort && previous.publicPort !== publicPort);
+        if (portChanged) {
+          await tunnels.funnelOff(cfg.ports.proxy, previous.publicPort);
+          cfg.entrances.tailscale = { enabled: false, url: '', publicPort: previous.publicPort };
+        }
+        // 原本就在同一端口启用的入口，失败时保持原样；否则撤销本次创建的映射，不留下无人管理的公网转发。
+        const keepOnFailure = !portChanged && previous.enabled === true;
+        const fail = async (detail, error) => {
+          if (!keepOnFailure) {
+            try { await tunnels.funnelOff(cfg.ports.proxy, publicPort); }
+            catch (e) { log(`[install] 撤销本次创建的 Funnel 映射失败: ${e.message}`); detail += '；本次创建的公网映射未能撤销，请检查 Tailscale'; }
+            cfg.entrances.tailscale.enabled = false;
+          }
+          finish(s, detail, false); throw error;
+        };
+        // 鉴权门先放行自检。
         cfg.entrances.tailscale.enabled = true;
         let url;
         try { url = await tunnels.funnelSet(cfg.ports.proxy, publicPort); }
-        catch (e) { cfg.entrances.tailscale.enabled = wasEnabled; throw e; }
-        if (!url) { finish(s, '未能获取 ts.net 域名', false); throw new Error('no dns name'); }
+        catch (e) { await fail(`Funnel 配置失败: ${e.message}`, e); }
+        if (!url) await fail('未能获取 ts.net 域名', new Error('no dns name'));
         const h = await tunnels.funnelHealthCheck(url, cfg.apiKey);
-        if (!h.ok) { cfg.entrances.tailscale.enabled = wasEnabled; finish(s, `Funnel 公网自检失败: ${h.reason}`, false); throw new Error('funnel unhealthy'); }
+        if (!h.ok) await fail(`Funnel 本机自检失败: ${h.reason}`, new Error('funnel unhealthy'));
         cfg.entrances.tailscale = { enabled: true, url, publicPort };
         S.tailscaleRestorePending = false;
         finish(s, url);
@@ -199,11 +226,17 @@ function createHub(options = {}) {
           finish(s, '未安装 cloudflared；已给出下载指引', false); throw new Error('cloudflared 未安装');
         }
         cfg.entrances.cloudflared.privacyAccepted = true;
+        const wasEnabled = cfg.entrances.cloudflared.enabled === true;
         const url = await S.cf.start(cfg.ports.cloudflareProxy);
         cfg.entrances.cloudflared.enabled = true;
         cfg.entrances.cloudflared.url = url;
         const h = await tunnels.funnelHealthCheck(url, cfg.entrances.cloudflared.apiKey);
-        if (!h.ok) throw new Error(`Cloudflare 自检失败: ${h.reason}`);
+        if (!h.ok) {
+          // 新启用的隧道自检失败就停掉，不留下仍在运行却显示失败的公网入口；原已启用的交给巡检维护。
+          if (!wasEnabled) { await S.cf.stop(); cfg.entrances.cloudflared.enabled = false; cfg.entrances.cloudflared.url = ''; }
+          finish(s, `Cloudflare 自检失败: ${h.reason}`, false);
+          throw new Error(`Cloudflare 自检失败: ${h.reason}`);
+        }
         finish(s, `${url}（仅非流式；内容对 Cloudflare 可见）`);
       } else { await S.cf.stop(); cfg.entrances.cloudflared.enabled = false; cfg.entrances.cloudflared.url = ''; S.health.cloudflared = null; }
 
@@ -215,7 +248,8 @@ function createHub(options = {}) {
       S.install.done = true; S.install.error = null;
     } catch (e) {
       if (S.install) { S.install.done = true; S.install.error = e.message; }
-      // 保留已完成操作的真实状态，避免失败后 UI 声称已关闭；代理开关仍以 cfg 为准。
+      // 恢复 Key、后端、模型与验证状态；入口保留已完成操作的真实状态，避免失败后 UI 声称已关闭。
+      Object.assign(cfg, snapshot);
       try { config.save(cfg); } catch (saveError) { log(`配置保存失败: ${saveError.message}`); }
     } finally {
       changingEntrances = false;

@@ -20,6 +20,8 @@ try {
     if (-not (Test-HubReady)) {
         $logs = Join-Path $dataRoot 'logs'
         New-Item -ItemType Directory -Force -Path $logs | Out-Null
+        # 服务尚未运行，日志未被占用；滚动失败不阻止启动。
+        foreach ($name in 'hub.out.log', 'hub.err.log') { try { Step-HubLog (Join-Path $logs $name) } catch { } }
         Start-Process -FilePath $nodeBin -ArgumentList ('"' + (Join-Path $PSScriptRoot 'hub.js') + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'hub.out.log') -RedirectStandardError (Join-Path $logs 'hub.err.log') | Out-Null
         $ready = $false
         for ($i = 0; $i -lt 60; $i++) { if (Test-HubReady) { $ready = $true; break }; Start-Sleep -Milliseconds 500 }

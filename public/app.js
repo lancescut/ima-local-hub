@@ -43,7 +43,8 @@ function renderAlerts() {
   const box = $('alertBox');
   const items = (ST.alerts || []).slice(0, 2);
   if (!items.length) { box.innerHTML = ''; return; }
-  box.innerHTML = items.map(a => `<div class="banner ${a.type === 'verify-ok' ? 'ok' : 'warn'}">${a.type === 'verify-ok' ? '✅' : '⚠️'} ${esc(a.msg)}<button class="x" onclick="this.parentNode.remove()">×</button></div>`).join('');
+  const good = a => ['verify-ok', 'funnel-up'].includes(a.type);
+  box.innerHTML = items.map(a => `<div class="banner ${good(a) ? 'ok' : 'warn'}">${good(a) ? '✅' : '⚠️'} ${esc(a.msg)}<button class="x" onclick="this.parentNode.remove()">×</button></div>`).join('');
 }
 
 function renderDetect() {
@@ -194,7 +195,7 @@ function renderImaCard() {
 
 function renderHealth() {
   const h = ST.health || {}; const chips = [];
-  if (h.tailscale) chips.push(chip('Tailscale 入口', h.tailscale.ok ? '<span class="st-ok">可达</span>' : `<span class="st-bad">${esc(h.tailscale.reason)}</span>`, h.tailscale.url || ''));
+  if (h.tailscale) chips.push(chip('Tailscale 入口', h.tailscale.ok ? '<span class="st-ok">本机自检通过</span>' : `<span class="st-bad">${esc(h.tailscale.reason)}</span>`, h.tailscale.url || ''));
   if (h.cloudflared) chips.push(chip('Cloudflare 非流式入口', h.cloudflared.ok ? '<span class="st-ok">列表探测可达</span>' : `<span class="st-bad">${esc(h.cloudflared.reason)}</span>`, h.cloudflared.url || ''));
   chips.push(chip('代理请求数', '', String(ST.stats?.proxyRequests ?? 0)));
   if (!h.tailscale && !h.cloudflared) chips.unshift(chip('公网入口', '', '尚未启用，请前往设置配置'));
@@ -284,6 +285,11 @@ function previewUrl() {
     const u = new URL($('rUrl').value.trim()); u.pathname = u.pathname.replace(/\/+$/, '');
     if (!u.pathname || u.pathname === '/') u.pathname = '/v1/chat/completions'; else if (/\/v1$/.test(u.pathname)) u.pathname += '/chat/completions';
     $('urlPreview').textContent = '实际请求：' + u.href;
+    const saved = editingModelId && ST.models?.find(m => m.id === editingModelId);
+    if (saved?.hasApiKey && saved.type === 'openai') {
+      let moved = true; try { moved = new URL(saved.url).origin !== u.origin; } catch {}
+      $('rKey').placeholder = moved ? '地址已更换，请重新填写上游 Key（或勾选清除）' : '已保存；留空保留原 Key';
+    }
   } catch { $('urlPreview').textContent = '可填完整聊天 URL；仅填主机地址或 /v1 时，会补全标准聊天路径。'; }
 }
 function modelInput() { return { id: editingModelId || undefined, name: $('rName').value.trim(), type: $('rType').value, url: $('rUrl').value.trim(), model: $('rModel').value.trim(), publicId: $('rPublicId').value.trim(), apiKey: $('rKey').value, clearApiKey: $('rClearKey').checked, allowInsecureHttp: $('rInsecure').checked, enabled: $('rEnabled').checked }; }

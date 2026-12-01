@@ -43,6 +43,12 @@ function Remove-HubChild([string]$Root, [string]$Name) {
         } else { Remove-Item -LiteralPath $target -Force }
     }
 }
+function Step-HubLog([string]$Path, [long]$MaxBytes = 5MB) {
+    # 启动前按大小滚动：超过上限时改名为 .1（覆盖更早的一份），每个日志最多占用约 2 倍上限。
+    if ((Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path).Length -gt $MaxBytes) {
+        Move-Item -LiteralPath $Path -Destination ($Path + '.1') -Force
+    }
+}
 function Remove-HubFunnel([string]$DataRoot, [string]$TailscaleExe) {
     # 卸载用：只撤销指向本应用代理端口的 Funnel 映射，同端口有其他服务时不动。
     # 返回 removed / absent / other-service / no-tailscale；无法读取或撤销时抛出异常。

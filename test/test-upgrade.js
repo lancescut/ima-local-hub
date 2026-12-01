@@ -80,6 +80,15 @@ let child;
   r = funnelCase({ Web: { 'fixture.ts.net:10000': { Handlers: { '/': { Proxy: 'http://127.0.0.1:9999' } } } } });
   assert.equal(r.result, 'other-service'); assert.ok(!/off/.test(r.calls));
   console.log('✓ 卸载按配置端口撤销本应用的 Funnel 映射，不动其他服务');
+
+  const logDir = path.join(fixture, 'logs');
+  write(path.join(logDir, 'big.log'), 'x'.repeat(2048)); write(path.join(logDir, 'big.log.1'), 'older');
+  write(path.join(logDir, 'small.log'), 'tiny');
+  ps(`. ${quote(path.join(installer, 'windows-common.ps1'))}; Step-HubLog ${quote(path.join(logDir, 'big.log'))} 1024; Step-HubLog ${quote(path.join(logDir, 'small.log'))} 1024; Step-HubLog ${quote(path.join(logDir, 'missing.log'))} 1024`);
+  assert.ok(!fs.existsSync(path.join(logDir, 'big.log')));
+  assert.equal(fs.readFileSync(path.join(logDir, 'big.log.1'), 'utf8').length, 2048, '超限日志滚动为 .1，覆盖更早的一份');
+  assert.equal(fs.readFileSync(path.join(logDir, 'small.log'), 'utf8'), 'tiny');
+  console.log('✓ 启动前按大小滚动日志，未超限和不存在的日志不受影响');
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => {
   if (child && child.exitCode === null) child.kill();
   // This generated fixture is the only recursive test cleanup target.

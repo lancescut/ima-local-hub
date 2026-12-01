@@ -9,7 +9,7 @@
 <section id="tab-overview" class="tab">
 <div class="section-head"><div><h2>我的模型</h2><p class="hint">内网模型由本机转发，ima 使用公网地址接入。</p></div><button class="btn btn-primary" onclick="openModel()">＋ 添加模型</button></div>
 <div class="card"><label class="f" for="modelSel">默认对话模型</label><div class="row"><select id="modelSel" onchange="selectDefault(this.value)"></select><button class="btn" id="testCurrentBtn" onclick="testCurrent()">测试连接</button><button class="btn btn-primary" onclick="showTab('ima')">查看 ima 配置</button></div><p id="currentDetail" class="hint"></p><p id="overviewTest" role="status"></p></div>
-<div class="card"><div class="section-head"><h2>连接状态</h2><button class="btn btn-mini" onclick="showTab('settings')">配置公网入口</button></div><div id="healthChips" class="chips"></div><p class="hint">入口可达不代表模型已正常回复；请用「测试连接」确认内网模型。</p></div>
+<div class="card"><div class="section-head"><h2>连接状态</h2><button class="btn btn-mini" onclick="showTab('settings')">配置公网入口</button></div><div id="healthChips" class="chips"></div><p class="hint">自检从本机发起，可能经 Tailscale 内部网络直达，不能证明外网可达；也不代表模型已正常回复。请用「测试连接」确认内网模型，并在 ima 中确认实际回复。</p></div>
 <div class="guide" id="firstGuide">首次使用：添加内网 URL 与模型 ID → 配置公网入口 → 将配置复制到 ima。</div>
 </section>
 <section id="tab-models" class="tab hidden"><div class="section-head"><div><h2>模型服务</h2><p class="hint">支持 OpenAI Chat Completions 兼容接口和本机 Ollama。</p></div><button class="btn btn-primary" onclick="openModel()">＋ 添加模型</button></div><div id="modelList"></div><p id="modelActionMsg" role="status"></p></section>
