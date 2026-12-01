@@ -5,28 +5,46 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     name: Windows Setup.exe
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Scan reachable Git history and worktree for secret patterns
+        run: node scripts/scan-secrets.js
       - name: Prepare bundled Node runtime
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path installer\runtime-win | Out-Null
-          curl -fsSL -o node.zip https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip
+          $runtimeVersion = node -p "require('./installer/runtime.json').version"
+          $archiveName = "node-v$runtimeVersion-win-x64.zip"
+          curl -fsSL -o node.zip "https://nodejs.org/dist/v$runtimeVersion/$archiveName"
+          node scripts/verify-runtime.js $archiveName node.zip
+          if ($LASTEXITCODE -ne 0) { throw '运行时校验失败' }
           Expand-Archive node.zip -DestinationPath node-extract
-          Copy-Item node-extract\node-v22.14.0-win-x64\node.exe installer\runtime-win\node.exe
+          Copy-Item "node-extract\node-v$runtimeVersion-win-x64\node.exe" installer\runtime-win\node.exe
+      - name: Run isolated regression tests
+        shell: pwsh
+        run: installer/runtime-win/node.exe test/run-all.js
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          curl -fsSL -o innosetup.exe https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+          $inno = (Get-Content installer/build-tools.json -Raw | ConvertFrom-Json).innoSetup
+          curl -fsSL -o innosetup.exe $inno.url
+          if ((Get-FileHash innosetup.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $inno.sha256) { throw 'Inno Setup SHA-256 校验失败' }
+          $signature = Get-AuthenticodeSignature innosetup.exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -ne $inno.signer) { throw 'Inno Setup 签名或签发者校验失败' }
           Start-Process .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Build Setup.exe
         shell: cmd
         run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ImaLocalHub.iss'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-setup
           path: dist/ImaLocalHub-Setup-*.exe
@@ -38,13 +56,14 @@ jobs:
       matrix:
         arch: [arm64, x64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build dmg
         run: |
           chmod +x installer/macos/build-dmg.sh
           VERSION=$(node -p "require('./package.json').version")
-          installer/macos/build-dmg.sh ${{ matrix.arch }} 22.14.0 "ImaLocalHub-${VERSION}-macos-${{ matrix.arch }}.dmg"
-      - uses: actions/upload-artifact@v4
+          NODE_VERSION=$(node -p "require('./installer/runtime.json').version")
+          installer/macos/build-dmg.sh ${{ matrix.arch }} "$NODE_VERSION" "ImaLocalHub-${VERSION}-macos-${{ matrix.arch }}.dmg"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-dmg-${{ matrix.arch }}
           path: ImaLocalHub-*-macos-*.dmg
@@ -57,8 +76,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
           path: dist-all

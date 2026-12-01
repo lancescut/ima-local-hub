@@ -29,6 +29,7 @@ cat > "$PLIST" <<EOF
 </dict></plist>
 EOF
 launchctl unload "$PLIST" 2>/dev/null
+pkill -f '(^|/)cloudflared tunnel --url http://127[.]0[.]0[.]1:(18081|18082)( |$)' 2>/dev/null || true
 launchctl load "$PLIST"
 
 sleep 2

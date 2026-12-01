@@ -94,6 +94,34 @@ async function main() {
     assert.strictEqual(mock.captured.lastNative.options.num_ctx, 4096);
   });
 
+  T('流式: 汉字字节跨网络块时不出现乱码', async () => {
+    const r = await P('/v1/chat/completions', { key: KEY, timeoutMs: 15000, body: {
+      model: 'mock-model', stream: true,
+      messages: [{ role: 'system', content: '背景知识。'.repeat(200) }, { role: 'user', content: '__SPLIT_UTF8__' }] } });
+    assert.strictEqual(r.status, 200);
+    const text = sseLines(r.text).map(l => (l.choices[0] || {}).delta?.content || '').join('');
+    assert.strictEqual(text, '中文分块');
+    assert.ok(!r.text.includes('�'), '不应出现替换字符');
+  });
+
+  T('大请求非流式: Ollama JSON 转为 OpenAI 完整响应', async () => {
+    const r = await P('/v1/chat/completions', { key: KEY, body: { model: 'mock-model', stream: false, messages: [{ role: 'user', content: 'x'.repeat(700) }] } });
+    assert.strictEqual(r.status, 200);
+    assert.ok(r.headers['content-type'].includes('application/json'));
+    const j = JSON.parse(r.text);
+    assert.strictEqual(j.object, 'chat.completion');
+    assert.strictEqual(j.choices[0].message.content, '你好');
+    assert.strictEqual(j.choices[0].finish_reason, 'stop');
+    assert.ok(j.usage.total_tokens > 0);
+  });
+  T('大请求非流式: 工具调用和 usage 完整返回', async () => {
+    const r = await P('/v1/chat/completions', { key: KEY, body: { model: 'mock-model', stream: false, messages: [{ role: 'user', content: 'x'.repeat(700) + '__FORCE_TOOL__' }] } });
+    const j = JSON.parse(r.text);
+    assert.strictEqual(j.choices[0].finish_reason, 'tool_calls');
+    assert.strictEqual(j.choices[0].message.tool_calls[0].function.name, 'mcp_knowledge_search');
+    assert.strictEqual(typeof j.choices[0].message.tool_calls[0].function.arguments, 'string');
+  });
+
   // 4. 工具调用翻译（流出方向）
   T('工具调用: delta.tool_calls + finish_reason=tool_calls + arguments为字符串', async () => {
     mock.captured.lastNative = null;

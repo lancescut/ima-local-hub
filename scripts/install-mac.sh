@@ -9,16 +9,17 @@ LOG_DIR="$HOME/Library/Application Support/ImaLocalHub/logs"
 echo "== ImaLocalHub macOS 安装 =="
 
 # 1. Node 检测
-if ! command -v node >/dev/null || [ "$(node -v | sed 's/v\([0-9]*\).*/\1/')" -lt 18 ]; then
-  echo "[1/4] 未检测到 Node.js >= 18"
+if ! command -v node >/dev/null || ! node "$SRC/scripts/check-runtime.js"; then
+  echo "[1/4] Node.js 缺失或需要安全更新"
   if command -v brew >/dev/null; then
-    echo "  通过 Homebrew 安装…"; brew install node
+    echo "  通过 Homebrew 安装或更新…"; brew install node; brew upgrade node || true
   else
-    echo "  请先安装 Node.js 18+：https://nodejs.org 或先安装 Homebrew"; exit 1
+    echo "  请先安装最新 Node.js LTS：https://nodejs.org 或先安装 Homebrew"; exit 1
   fi
 else
   echo "[1/4] Node.js $(node -v) 已安装"
 fi
+node "$SRC/scripts/check-runtime.js"
 
 # 2. 复制程序
 echo "[2/4] 复制程序到 $APP_DIR"
@@ -44,6 +45,7 @@ cat > "$PLIST" <<EOF
 </dict></plist>
 EOF
 launchctl unload "$PLIST" 2>/dev/null || true
+pkill -f '(^|/)cloudflared tunnel --url http://127[.]0[.]0[.]1:(18081|18082)( |$)' 2>/dev/null || true
 launchctl load "$PLIST"
 
 # 4. 打开管理页

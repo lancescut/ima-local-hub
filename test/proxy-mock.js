@@ -23,6 +23,18 @@ function startMockOllama(port) {
         const allText = (n.messages || []).map(m => m.content || '').join(' ');
         const stream = n.stream !== false;
         let items;
+        if (allText.includes('__SPLIT_UTF8__') && stream) {
+          // 把一个汉字的 UTF-8 字节拆进两个网络块，验证代理按字符而不是按块解码。
+          const line = Buffer.from(JSON.stringify({ message: { content: '中文分块' } }) + '\n');
+          const cut = line.indexOf(Buffer.from('中')) + 1;
+          res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+          res.write(line.subarray(0, cut));
+          setTimeout(() => {
+            res.write(line.subarray(cut));
+            res.end(JSON.stringify({ message: {}, done: true, eval_count: 4, prompt_eval_count: 10 }) + '\n');
+          }, 50);
+          return;
+        }
         if (allText.includes('__FORCE_TOOL__')) {
           items = [
             { tool_calls: [{ id: 'mocktc1', function: { index: 0, name: 'mcp_knowledge_search', arguments: { query: 'HBM 是什么' } } }] },

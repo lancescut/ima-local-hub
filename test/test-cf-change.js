@@ -19,7 +19,7 @@ function findCfPids() {
   const det = await j('/api/status');
   const models = det.detect.ollama.models.map(m => m.name);
   await j('/api/install', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-    entrances: { tailscale: true, cloudflared: true },
+    entrances: { tailscale: true, cloudflared: true }, cloudflareConsent: true,
     backends: [{ name: 'local-ollama', type: 'ollama', host: '127.0.0.1', port: 11434, numCtx: 16384, models }],
     defaultModel: models[0] }) });
   for (let i = 0; i < 90; i++) { await sleep(1000); const st = await j('/api/status'); if (st.install?.done) { assert.ok(!st.install.error, '安装错误: ' + st.install.error); break; } }
@@ -49,7 +49,7 @@ function findCfPids() {
   console.log('✓ 变更检测通过:', url1, '->', newUrl);
 
   // 4. 新 URL 可达性（隧道边缘就绪需数秒，带重试）
-  const KEY = st.imaCard.apiKey;
+  const KEY = st.imaCard.endpoints.find(e => e.which === 'cloudflared').apiKey;
   let ok = false, last = '';
   for (let i = 0; i < 10 && !ok; i++) {
     await sleep(5000);

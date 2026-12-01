@@ -1,6 +1,6 @@
 #!/bin/bash
 # 在 macOS 上构建 ImaLocalHub .app 与 .dmg（CI 使用）
-# 用法: build-dmg.sh <arch: arm64|x64> <node_version: 22.14.0> <out.dmg>
+# 用法: build-dmg.sh <arch: arm64|x64> <installer/runtime.json 中的版本> <out.dmg>
 set -euo pipefail
 ARCH="${1:?arm64|x64}"
 NODE_VER="${2:?node version}"
@@ -16,13 +16,14 @@ mkdir -p "$APP/Contents/MacOS" "$RES/app" "$RES/runtime/bin"
 
 # 1) 应用文件
 cp "$ROOT/hub.js" "$ROOT/package.json" "$ROOT/README.md" "$RES/app/"
-cp -r "$ROOT/lib" "$ROOT/public" "$RES/app/"
+cp -r "$ROOT/lib" "$ROOT/public" "$ROOT/docs" "$RES/app/"
 # 2) 启动器 + plist
 cp "$ROOT/installer/macos/ImaLocalHub-launcher.sh" "$APP/Contents/MacOS/ImaLocalHub"
 chmod +x "$APP/Contents/MacOS/ImaLocalHub"
 cp "$ROOT/installer/macos/Info.plist" "$APP/Contents/Info.plist"
 # 3) 内嵌 Node 运行时（只取 node 单文件，流式解出，避免解压整个发行包占满磁盘）
 curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v${NODE_VER}/node-v${NODE_VER}-darwin-${ARCH}.tar.gz"
+node "$ROOT/scripts/verify-runtime.js" "node-v${NODE_VER}-darwin-${ARCH}.tar.gz" /tmp/node.tar.gz
 tar -xzOf /tmp/node.tar.gz "node-v${NODE_VER}-darwin-${ARCH}/bin/node" > "$RES/runtime/bin/node"
 chmod +x "$RES/runtime/bin/node"
 rm -f /tmp/node.tar.gz

@@ -1,0 +1,25 @@
+'use strict';
+const assert = require('assert/strict');
+const net = require('net');
+const { spawn } = require('child_process');
+const { acquireInstance } = require('../lib/single-instance');
+const close = s => new Promise(resolve => s.close(resolve));
+(async () => {
+  const owner = await acquireInstance(0), port = owner.address().port;
+  const attempts = await Promise.all(Array.from({ length: 8 }, () => acquireInstance(port)));
+  assert.ok(attempts.every(value => value === null));
+  console.log('✓ 8 次并发打开均复用已有实例');
+  await close(owner);
+  const recovered = await acquireInstance(port); assert.ok(recovered); await close(recovered);
+  console.log('✓ 正常退出后可重新启动');
+  const blocker = net.createServer(socket => socket.end('another app\n'));
+  await new Promise(resolve => blocker.listen(0, '127.0.0.1', resolve));
+  await assert.rejects(acquireInstance(blocker.address().port), /其他程序/); await close(blocker);
+  console.log('✓ 其他程序占用端口时明确报错，不冒充本应用');
+  const child = spawn(process.execPath, ['-e', 'require("./lib/single-instance").acquireInstance(0).then(s => console.log(s.address().port))'], { cwd: require('path').join(__dirname, '..'), windowsHide: true });
+  const childPort = await new Promise((resolve, reject) => { child.stdout.once('data', b => resolve(Number(b.toString().trim()))); child.once('error', reject); });
+  assert.equal(await acquireInstance(childPort), null);
+  const exited = new Promise(resolve => child.once('exit', resolve)); child.kill(); await exited;
+  const replacement = await acquireInstance(childPort); assert.ok(replacement); await close(replacement);
+  console.log('✓ 进程异常退出后系统自动释放锁，新版能够接替');
+})().catch(e => { console.error(e); process.exitCode = 1; });

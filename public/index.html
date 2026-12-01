@@ -1,102 +1,36 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ImaLocalHub · ima 接入本地大模型</title>
-<link rel="icon" href="/favicon.ico?v=1.0.1" sizes="any">
-<link rel="stylesheet" href="/style.css">
-</head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImaLocalHub · 内网模型连接助手</title><link rel="icon" href="/favicon.ico?v=1.1.0"><link rel="stylesheet" href="/style.css"></head>
 <body>
-<div class="hero">
-  <div class="wrap">
-    <div class="brand">
-      <img class="logo" src="/logo.png?v=1.0.1" width="44" height="44" alt="ImaLocalHub 山窗标志">
-      <div>
-        <h1>ImaLocalHub</h1>
-        <div class="sub">让 ima 知识库使用你自己的大模型 · 本机 / 局域网</div>
-      </div>
-    </div>
-    <div class="hero-status" id="heroStatus"></div>
-  </div>
-</div>
-
-<div class="wrap main">
-
-  <div id="alertBox"></div>
-
-  <!-- 未安装：一步式安装 -->
-  <div id="setupCard" class="card hidden">
-    <h2><span class="no">1</span>环境检测 <button class="btn btn-ghost btn-mini copy" style="margin-left:auto" onclick="redetect()">重新检测</button></h2>
-    <div class="hint">自动检测完成，勾选下方的公网入口方式，确认模型后点击安装即可</div>
-    <div class="chips" id="detectChips"></div>
-
-    <h2 class="mt12"><span class="no">2</span>公网入口（ima 服务器需要能访问到你）</h2>
-    <div id="entranceOpts"></div>
-
-    <h2 class="mt12"><span class="no">3</span>模型后端</h2>
-    <div class="hint">检测到的本机模型已自动就绪；也可添加局域网 / 远程 OpenAI 兼容服务</div>
-    <label class="f">默认对话模型</label>
-    <select id="modelSel"></select>
-    <div class="row mt8">
-      <button class="btn btn-ghost btn-mini" onclick="toggleRemote()">＋ 添加远程后端（可选）</button>
-    </div>
-    <div id="remoteForm" class="hidden">
-      <label class="f">服务地址（如 http://192.168.1.10:8000）</label>
-      <input type="text" id="rUrl" placeholder="http://192.168.1.10:8000">
-      <label class="f">API Key（没有可留空）</label>
-      <input type="text" id="rKey" placeholder="sk-...">
-      <label class="f">模型名（如 glm-4.6）</label>
-      <input type="text" id="rModel" placeholder="glm-4.6">
-      <div class="row mt8"><button class="btn btn-ghost btn-mini" onclick="addRemote()">加入安装</button><span id="rMsg" style="font-size:12.5px;color:var(--gray)"></span></div>
-    </div>
-
-    <div style="text-align:center" class="mt12">
-      <button class="btn btn-primary btn-big" id="installBtn" onclick="install()">一键安装</button>
-      <div class="hint" style="margin-top:8px" id="installHint">安装全自动完成，无需其他操作</div>
-    </div>
-    <div class="steps hidden" id="steps"></div>
-  </div>
-
-  <!-- ima 配置卡（安装成功后显示） -->
-  <div id="imaCardBox" class="card hidden">
-    <h2><span class="no">✓</span>已就绪 —— 在 ima 中完成最后一步</h2>
-    <div class="hint">ima 的模型配置保存在腾讯云端，需在 ima 界面填一次。点击各行「复制」，按下方步骤粘贴：</div>
-    <div class="imacard">
-      <div class="head">ima → 设置 → 模型管理 → 添加自定义模型</div>
-      <div class="body">
-        <div class="kv"><div class="k">模型厂商</div><div class="v">自定义</div></div>
-        <div class="kv" id="kvUrl"><div class="k">接口地址</div><div class="v" id="vUrl">—</div><button class="btn btn-ghost btn-mini copy" onclick="cp('vUrl')">复制</button></div>
-        <div class="kv"><div class="k">API Key</div><div class="v" id="vKey">—</div><button class="btn btn-ghost btn-mini copy" onclick="cp('vKey')">复制</button></div>
-        <div class="kv"><div class="k">模型名称</div><div class="v" id="vModel">—</div><button class="btn btn-ghost btn-mini copy" onclick="cp('vModel')">复制</button></div>
-      </div>
-    </div>
-    <div class="row mt12">
-      <button class="btn btn-primary" id="verifyBtn" onclick="armVerify()">我已填好，开始验证</button>
-      <span id="verifyMsg" style="font-size:13px;color:var(--gray)">填完后点这里，然后去 ima 随便问一句话</span>
-    </div>
-    <div class="banner ok hidden mt12" id="verifiedBanner">✅ 验证通过！ima 已成功接通你的本地/局域网模型，可以正常使用了。</div>
-  </div>
-
-  <!-- 状态面板（常驻） -->
-  <div class="card" id="statusCard">
-    <h2>运行状态</h2>
-    <div class="hint">公网入口健康巡检每 30 秒一次；入口异常会自动恢复并在顶部提醒</div>
-    <div class="chips" id="healthChips"></div>
-    <details class="adv">
-      <summary>高级：日志 / 重启入口 / 轮换 Key</summary>
-      <div class="row mt8">
-        <button class="btn btn-ghost btn-mini" onclick="restartEntrance('tailscale')">重启 Tailscale 入口</button>
-        <button class="btn btn-ghost btn-mini" onclick="restartEntrance('cloudflared')">重启 Cloudflare 隧道</button>
-        <button class="btn btn-ghost btn-mini" onclick="rotateKey()">轮换 API Key</button>
-      </div>
-      <pre class="logs mt8" id="logs">…</pre>
-    </details>
-  </div>
-
-  <div class="foot">ImaLocalHub v<span id="ver"></span> · 全链路出站连接，不开放任何入站端口</div>
-</div>
-
-<script src="/app.js"></script>
-</body>
-</html>
+<header class="appbar"><div class="brand"><img src="/logo.png?v=1.1.0" width="38" height="38" alt="山窗标志"><div><h1>ImaLocalHub <small id="ver"></small></h1><p>让 ima 连接你的内网模型</p></div></div><div id="heroStatus"></div></header>
+<nav aria-label="主导航"><button data-tab="overview" onclick="showTab('overview')" class="active">概览</button><button data-tab="models" onclick="showTab('models')">模型服务</button><button data-tab="ima" onclick="showTab('ima')">ima 接入</button><button data-tab="settings" onclick="showTab('settings')">设置</button></nav>
+<main><div id="alertBox" aria-live="polite"></div>
+<section id="tab-overview" class="tab">
+<div class="section-head"><div><h2>我的模型</h2><p class="hint">内网模型由本机转发，ima 使用公网地址接入。</p></div><button class="btn btn-primary" onclick="openModel()">＋ 添加模型</button></div>
+<div class="card"><label class="f" for="modelSel">默认对话模型</label><div class="row"><select id="modelSel" onchange="selectDefault(this.value)"></select><button class="btn" id="testCurrentBtn" onclick="testCurrent()">测试连接</button><button class="btn btn-primary" onclick="showTab('ima')">查看 ima 配置</button></div><p id="currentDetail" class="hint"></p><p id="overviewTest" role="status"></p></div>
+<div class="card"><div class="section-head"><h2>连接状态</h2><button class="btn btn-mini" onclick="showTab('settings')">配置公网入口</button></div><div id="healthChips" class="chips"></div><p class="hint">入口可达不代表模型已正常回复；请用「测试连接」确认内网模型。</p></div>
+<div class="guide" id="firstGuide">首次使用：添加内网 URL 与模型 ID → 配置公网入口 → 将配置复制到 ima。</div>
+</section>
+<section id="tab-models" class="tab hidden"><div class="section-head"><div><h2>模型服务</h2><p class="hint">支持 OpenAI Chat Completions 兼容接口和本机 Ollama。</p></div><button class="btn btn-primary" onclick="openModel()">＋ 添加模型</button></div><div id="modelList"></div><p id="modelActionMsg" role="status"></p></section>
+<section id="tab-ima" class="tab hidden">
+<div class="section-head"><div><h2>复制到 ima</h2><p class="hint">ima → 设置 → 模型管理 → 添加自定义模型。每个模型可单独添加。</p></div></div>
+<div id="imaEmpty" class="card">请先添加模型并 <button class="btn btn-mini" onclick="showTab('settings')">配置公网入口</button></div>
+<div id="imaCardBox" class="card hidden"><div class="grid2"><div><label class="f" for="entranceSelect">公网入口</label><select id="entranceSelect" onchange="chosenEntrance=this.value;renderImaCard()"></select></div><div><label class="f" for="imaModelSel">ima 模型 ID</label><select id="imaModelSel" onchange="chosenModel=this.value;renderImaCard()"></select></div></div>
+<div class="imacard"><div class="kv" id="kvUrl"><span class="k">接口地址</span><code id="vUrl">—</code><button class="btn btn-mini" onclick="cp('vUrl',this)">复制</button></div><div class="kv"><span class="k">API Key</span><code id="vKey">—</code><button class="btn btn-mini" onclick="cp('vKey',this)">复制</button></div><div class="kv"><span class="k">模型 ID</span><code id="vModel">—</code><button class="btn btn-mini" onclick="cp('vModel',this)">复制</button></div></div>
+<p class="hint">这里的地址和 Key 供 ima 使用；内网 URL 和上游 Key 只保存在本机配置中。</p><div class="row"><button class="btn btn-primary" id="verifyBtn" onclick="armVerify()">我已填好，开始验证</button><span id="verifyMsg" class="hint"></span></div><div id="verifiedBanner" class="banner ok hidden">本机已收到 ima 对话请求，请在 ima 确认模型回复。</div></div>
+</section>
+<section id="tab-settings" class="tab hidden">
+<div class="section-head"><div><h2>连接设置</h2><p class="hint">已有工具直接配置；缺少工具时，确认后自动下载安装。</p></div><button class="btn btn-mini" onclick="redetect()">重新检测</button></div>
+<div id="setupCard" class="card"><h2>公网入口</h2><div id="entranceOpts"></div><div class="row mt12"><button class="btn btn-primary" id="installBtn" onclick="install()">开始配置</button><span id="installHint" class="hint">选择一种入口即可。</span></div><div class="steps hidden" id="steps"></div></div>
+<div class="card"><h2>连接工具</h2><div id="prerequisiteCards" class="prerequisites"></div><div id="prerequisiteProgress" class="dependency-progress hidden" role="status" aria-live="polite"></div></div>
+<details class="card"><summary>本机环境</summary><div id="detectChips" class="chips mt12"></div></details>
+<details class="adv card"><summary>维护与日志</summary><div class="row mt12"><button class="btn btn-mini" onclick="restartEntrance('tailscale')">重启 Tailscale 入口</button><button class="btn btn-mini" onclick="restartEntrance('cloudflared')">重启 Cloudflare 隧道</button><button class="btn btn-mini" onclick="rotateKey()">轮换所选入口密钥</button></div><pre class="logs" id="logs">…</pre></details>
+</section></main>
+<dialog id="modelDialog" aria-labelledby="modelTitle"><form id="modelForm" onsubmit="event.preventDefault();saveModel()"><div class="section-head"><h2 id="modelTitle">添加模型</h2><button type="button" class="btn btn-mini" aria-label="关闭" onclick="closeModel()">✕</button></div>
+<label class="f" for="rName">显示名称</label><input id="rName" placeholder="例如：办公室模型" maxlength="80"><label class="f" for="rType">接口类型</label><select id="rType" onchange="modelTypeChanged()"><option value="openai">OpenAI 兼容接口</option><option value="ollama">本机 Ollama</option></select>
+<div id="urlFields"><label class="f" for="rUrl">内网 URL</label><input id="rUrl" type="url" placeholder="http://192.168.1.50:8000/v1/chat/completions" oninput="previewUrl()"><p id="urlPreview" class="hint"></p></div>
+<div class="grid2"><div><label class="f" for="rModel">内网模型 ID</label><input id="rModel" list="localModels" required placeholder="my-model-01" maxlength="256"></div><div><label class="f" for="rPublicId">ima 模型 ID（可选）</label><input id="rPublicId" placeholder="默认与内网模型 ID 相同" maxlength="256"></div></div><datalist id="localModels"></datalist><p class="hint">不同地址的模型若同名，请填写不同的 ima 模型 ID。</p>
+<div id="keyFields"><label class="f" for="rKey">上游 API Key（可选）</label><input id="rKey" type="password" autocomplete="new-password" placeholder="没有可留空"><label class="check hidden" id="clearKeyLabel"><input type="checkbox" id="rClearKey">清除已保存的上游 Key</label><label class="check"><input type="checkbox" id="rInsecure">此内网使用 HTTP，我了解对话和上游 Key 会明文传输。</label></div><label class="check"><input type="checkbox" id="rEnabled" checked>启用此模型</label>
+<p id="rMsg" role="status" aria-live="polite"></p><div class="row dialog-actions"><button type="button" class="btn" id="testModelBtn" onclick="testDraft()">测试真实对话</button><button type="submit" class="btn btn-primary" id="saveModelBtn">保存模型</button></div></form></dialog>
+<script src="/bootstrap.js"></script></body></html>
