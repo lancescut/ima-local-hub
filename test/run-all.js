@@ -19,6 +19,12 @@ function run(name, file) {
 (async () => {
   const results = [];
   results.push(['单元测试(代理核心)', await run('unit', 'test-proxy.js')]);
+  results.push(['环境检测(路径解析)', await run('detect', 'test-detect.js')]);
+  results.push(['内网模型配置与真实转发', await run('models', 'test-models.js')]);
+  results.push(['单实例与异常退出恢复', await run('single-instance', 'test-single-instance.js')]);
+  results.push(['Windows 升级替换与数据选择', await run('upgrade', 'test-upgrade.js')]);
+  results.push(['安全回归(管理接口/入口/鉴权)', await run('security', 'test-security.js')]);
+  results.push(['首次安装引导(下载/授权/登录)', await run('prerequisites', 'test-prerequisites.js')]);
   if (withE2e) {
     results.push(['E2E(真实安装+公网链路)', await run('e2e', 'e2e-driver.js')]);
   }

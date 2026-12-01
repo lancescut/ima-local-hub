@@ -1,0 +1,10 @@
+'use strict';
+const fs = require('fs');
+const crypto = require('crypto');
+const lock = require('../installer/runtime.json');
+const [filename, archive] = process.argv.slice(2);
+const expected = lock.sha256[filename];
+if (!expected || !archive) throw new Error('未锁定的 Node 运行时归档');
+const actual = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+if (actual !== expected) throw new Error('Node 运行时 SHA-256 不匹配，停止打包');
+console.log(`SHA-256 verified: ${filename}`);

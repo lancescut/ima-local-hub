@@ -4,7 +4,7 @@ const assert = require('assert');
 const UI = 'http://127.0.0.1:18080';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function j(p, opt) { const r = await fetch(UI + p, opt); return { code: r.status, body: await r.json() }; }
+async function j(p, opt = {}) { if (opt.method === 'POST') opt = { ...opt, headers: { 'content-type': 'application/json', ...opt.headers }, body: opt.body || '{}' }; const r = await fetch(UI + p, opt); return { code: r.status, body: await r.json() }; }
 
 (async () => {
   const results = [];
