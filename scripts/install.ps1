@@ -1,4 +1,4 @@
-# All Windows installs use the same versioned setup and stable installation identity.
+﻿# All Windows installs use the same versioned setup and stable installation identity.
 param([string]$SourceDir = (Split-Path $PSScriptRoot -Parent), [string]$SetupPath)
 $ErrorActionPreference = 'Stop'
 if (-not $SetupPath) {
