@@ -39,7 +39,7 @@ cat > "$PLIST" <<EOF
     <string>$NODE_BIN</string><string>$APP_DIR/hub.js</string>
   </array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardOutPath</key><string>$LOG_DIR/hub.out.log</string>
   <key>StandardErrorPath</key><string>$LOG_DIR/hub.err.log</string>
 </dict></plist>

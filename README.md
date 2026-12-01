@@ -11,7 +11,7 @@ ima/腾讯后端 ──HTTPS──▶ 公网入口 ──▶ ImaLocalHub 代理(
 ima 的「自定义模型」接口地址由**腾讯服务器**调用，本机 `127.0.0.1` / 局域网地址它够不着。
 ImaLocalHub 把你的模型通过安全隧道发布到公网，并处理好 ima 的全部协议细节：
 
-- ✅ **校验探测秒回**——绕开保存模型时的 30 秒超时
+- ✅ **校验探测秒回**——绕开保存模型时的 30 秒超时（仅适用于从 1.0.4 迁移且未编辑过的模型；1.1.0 新增或编辑过的模型会把短对话真实转发给上游）
 - ✅ **OpenAI ↔ Ollama 协议翻译**（含 function calling 工具调用双向转换、关闭思考模式提速）
 - ✅ **知识库问答可用**——ima 的 `mcp_knowledge_search` 等工具调用原样透传
 - ✅ **SSE 流式保活**——长预填充不再被中间层掐断
@@ -97,4 +97,9 @@ node test/test-ui.cjs       # 需开发环境安装 playwright 和 Edge；隔离
 - Quick Tunnel 官方不支持 SSE，应用会明确拒绝其流式请求（422）。若需要 Cloudflare 流式服务，须另行部署 named tunnel 并完成真实流式验证；本版本不自动配置 named tunnel
 - 仅使用 Tailscale 的旧配置保留 Key；如旧版配置记录过 Cloudflare 共享入口，升级会撤销旧共享 Key，需要在 ima 中更新 Tailscale Key。Cloudflare 迁移至独立端口和新 Key，需重新确认风险并成对更新地址与 Key
 - 配置损坏时停止启动并保留原文件，不再静默换 Key；请恢复备份或修复配置
+- 入口健康检查从本机发起，访问自己的 ts.net 地址时可能经 Tailscale 内部网络直达，不经过 Funnel 公网中继；「本机自检通过」不能证明外网可达，最终以 ima 实际回复为准
+- 1.1.0 新增或编辑过的模型不再秒回校验探测：慢模型或冷启动的 Ollama 在 ima 保存模型时仍可能超过 30 秒。建议先在本机「测试连接」预热模型，再到 ima 保存
+- Windows 数据目录位于 `%ProgramData%\ImaLocalHub`，同一台电脑只支持一个 Windows 用户使用；若该目录由其他账户创建，服务会拒绝写入密钥并停止
+- 日志在每次启动服务前按大小滚动（超过 5MB 改名为 `.1`，保留 1 份）
+- 卸载时会撤销本应用创建的 Tailscale Funnel 映射；无法撤销时会提示手动运行 `tailscale funnel --https=<端口> off`
 - 安全评审的证据、范围和未验证项见 [安全评审报告](docs/安全评审报告-v1.0.1.md)

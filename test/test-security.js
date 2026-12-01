@@ -284,6 +284,90 @@ T('启动时撤销已停用入口失败：服务照常启动并保留地址以�
   } finally { await hub.close(); }
 });
 
+function installHub(overrides = {}, setup = () => {}) {
+  const cfg = defaultConfig(), calls = [], notes = [];
+  cfg.backends = [{ name: 'local', type: 'ollama', host: '127.0.0.1', port: 11434, models: ['mock'] }];
+  setup(cfg);
+  const tunnels = {
+    funnelSet: async (port, publicPort) => { calls.push(['on', publicPort]); return `https://fixture.ts.net:${publicPort}`; },
+    funnelOff: async (port, publicPort) => { calls.push(['off', publicPort]); },
+    funnelUrl: async () => 'https://fixture.ts.net:8443',
+    funnelHealthCheck: async () => ({ ok: true }),
+    CloudflaredQuick: class { constructor() { this.url = ''; this.running = false; } alive() { return this.running; }
+      async start() { calls.push(['cf-start']); this.running = true; return this.url = 'https://fixture.trycloudflare.com'; }
+      async stop() { calls.push(['cf-stop']); this.running = false; this.url = ''; } },
+    ...overrides
+  };
+  const hub = createHub({ cfg, configStore: { save: () => {} }, tunnels, logger: () => {}, notify: (_t, m) => notes.push(m),
+    detect: { detectAll: async () => ({ tailscale: { installed: true, logged: true }, cloudflared: { installed: true }, ollama: { running: true, models: [{ name: 'mock' }] } }) } });
+  return { hub, cfg, calls, notes };
+}
+
+T('配置失败时撤销本次新建的 Funnel 映射，并恢复 Key 与后端', async () => {
+  for (const override of [{ funnelSet: async () => '' }, { funnelHealthCheck: async () => ({ ok: false, reason: 'timeout' }) }]) {
+    const { hub, cfg, calls } = installHub(override);
+    const key = cfg.apiKey, backends = JSON.stringify(cfg.backends);
+    try {
+      await hub.runInstall({ backends: [{ name: 'other', type: 'ollama', host: '127.0.0.1', port: 11434, models: ['x'] }], apiKey: 'sk-new-install-key', entrances: { tailscale: true } });
+      assert.ok(hub.state.install.error);
+      assert.equal(cfg.entrances.tailscale.enabled, false, '失败后不能保持启用');
+      assert.ok(calls.some(c => c[0] === 'off' && c[1] === 8443), '应撤销本次创建的映射');
+      assert.equal(cfg.apiKey, key); assert.equal(JSON.stringify(cfg.backends), backends);
+    } finally { await hub.close(); }
+  }
+});
+
+T('原已启用的入口在同端口重配失败时保持原样', async () => {
+  const { hub, cfg, calls } = installHub({ funnelHealthCheck: async () => ({ ok: false, reason: 'timeout' }) },
+    c => { c.entrances.tailscale = { enabled: true, url: 'https://fixture.ts.net:8443', publicPort: 8443 }; });
+  try {
+    await hub.runInstall({ backends: cfg.backends, entrances: { tailscale: true } });
+    assert.ok(hub.state.install.error);
+    assert.equal(cfg.entrances.tailscale.enabled, true);
+    assert.ok(!calls.some(c => c[0] === 'off'));
+  } finally { await hub.close(); }
+});
+
+T('新启用的 Cloudflare 隧道自检失败时停止并标为关闭', async () => {
+  const { hub, cfg, calls } = installHub({ funnelHealthCheck: async url => ({ ok: !url.includes('trycloudflare'), reason: 'http-502' }) });
+  try {
+    await hub.runInstall({ backends: cfg.backends, entrances: { tailscale: true, cloudflared: true }, cloudflareConsent: true });
+    assert.match(hub.state.install.error, /Cloudflare/);
+    assert.equal(cfg.entrances.cloudflared.enabled, false); assert.equal(cfg.entrances.cloudflared.url, '');
+    assert.ok(calls.some(c => c[0] === 'cf-stop'));
+    assert.equal(cfg.entrances.tailscale.enabled, true, '已成功的 Tailscale 入口保持真实状态');
+  } finally { await hub.close(); }
+});
+
+T('入口持续不可达只告警一次，恢复时提示，冷却期内不重复弹通知', async () => {
+  let ok = false;
+  const { hub, notes } = installHub({ funnelHealthCheck: async () => ({ ok, reason: ok ? 'http-200' : 'timeout' }) },
+    c => { c.installedAt = Date.now(); c.entrances.tailscale = { enabled: true, url: 'https://fixture.ts.net:8443', publicPort: 8443 }; });
+  try {
+    for (let i = 0; i < 4; i++) await hub.healthLoop();
+    assert.equal(notes.filter(m => m.includes('自检失败')).length, 1);
+    ok = true; await hub.healthLoop();
+    assert.equal(notes.filter(m => m.includes('已恢复')).length, 1);
+    ok = false; await hub.healthLoop();
+    assert.equal(notes.filter(m => m.includes('自检失败')).length, 1, '冷却期内再次中断不重复弹通知');
+  } finally { await hub.close(); }
+});
+
+T('数据目录被其他账户抢先创建时拒绝写入密钥', () => {
+  const { ownerAllowed, assertDataDirOwner } = require('../lib/config');
+  const me = 'S-1-5-21-1-2-3-1001';
+  assert.ok(ownerAllowed(me, me)); assert.ok(ownerAllowed('S-1-5-32-544', me)); assert.ok(ownerAllowed('S-1-5-18', me));
+  assert.ok(!ownerAllowed('S-1-5-21-1-2-3-1002', me)); assert.ok(!ownerAllowed('', me));
+  if (process.platform !== 'win32') return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ima-owner-test-'));
+  try {
+    assert.throws(() => assertDataDirOwner(dir, () => ({ owner: 'S-1-5-21-1-2-3-1002', current: me })), /所有者/);
+    fs.mkdirSync(dir + '-x');
+    assert.throws(() => assertDataDirOwner(dir + '-x', () => { throw new Error('boom'); }), /无法确认/);
+    assertDataDirOwner(dir); // 本测试自己创建的目录：真实查询应通过
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(dir + '-x', { recursive: true, force: true }); }
+});
+
 T('旧 CF 共享 Key 被撤销；仅 TS 的旧配置保留 Key；损坏配置停止启动', () => {
   const legacy = { apiKey: 'sk-review-existing-key', backends: [], ports: { ui: 18080, proxy: 18081 }, entrances: { cloudflared: { enabled: true } } };
   const cfg = normalizeConfig(legacy);

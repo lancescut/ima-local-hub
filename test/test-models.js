@@ -48,6 +48,19 @@ T('编辑留空保留 Key，显式清除生效；删除/停用默认模型自动
   cfg = changeModels(cfg, 'delete', { id: cfg.defaultModelId }); assert.equal(cfg.defaultModelId, '');
   assert.equal(cfg.apiKey, key); assert.deepEqual(cfg.entrances, entrances);
 });
+T('更换主机或端口时不沿用原上游 Key；同主机改路径可沿用', () => {
+  let cfg = changeModels(config(), 'save', input); const id = cfg.defaultModelId;
+  for (const url of ['https://other.invalid/v1/chat/completions', 'https://example.invalid:8443/v1/chat/completions']) {
+    assert.throws(() => changeModels(cfg, 'save', { ...input, id, url, apiKey: '' }), /重新填写/);
+    assert.throws(() => prepareModel(cfg, { ...input, id, url, apiKey: '' }), /重新填写/, '测试草稿同样不能带出原 Key');
+  }
+  const moved = changeModels(cfg, 'save', { ...input, id, url: 'https://other.invalid/v1', apiKey: 'new-upstream' });
+  assert.equal(moved.backends.find(b => b.managedModel).apiKey, 'new-upstream');
+  const cleared = changeModels(cfg, 'save', { ...input, id, url: 'https://other.invalid/v1', apiKey: '', clearApiKey: true });
+  assert.equal(cleared.backends.find(b => b.managedModel).apiKey, '');
+  cfg = changeModels(cfg, 'save', { ...input, id, url: 'https://example.invalid/custom/chat', apiKey: '' });
+  assert.equal(cfg.backends.find(b => b.managedModel).apiKey, 'upstream-test');
+});
 T('HTTP 内网需明确确认；危险地址和非法密钥被拒绝', () => {
   assert.throws(() => prepareModel(config(), { ...input, url: 'http://192.168.1.2:8000' }), /明文/);
   assert.doesNotThrow(() => prepareModel(config(), { ...input, url: 'http://192.168.1.2:8000', allowInsecureHttp: true }));
