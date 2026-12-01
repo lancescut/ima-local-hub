@@ -39,13 +39,18 @@ function renderHero() {
 }
 const pill = (name, cls, txt) => `<span class="pill"><span class="dot ${cls}"></span>${esc(name)} · ${esc(txt)}</span>`;
 
+// 页面每 2 秒重绘：关闭过的提示按 时间+类型 记住，避免关掉后立刻重新出现。
+const dismissedAlerts = new Set();
+const alertKey = a => `${a.at}|${a.type}`;
+function dismissAlert(key) { dismissedAlerts.add(key); renderAlerts(); }
 function renderAlerts() {
   const box = $('alertBox');
-  const items = (ST.alerts || []).slice(0, 2);
+  const items = (ST.alerts || []).filter(a => !dismissedAlerts.has(alertKey(a))).slice(0, 2);
   if (!items.length) { box.innerHTML = ''; return; }
   const good = a => ['verify-ok', 'funnel-up'].includes(a.type);
-  box.innerHTML = items.map(a => `<div class="banner ${good(a) ? 'ok' : 'warn'}">${good(a) ? '✅' : '⚠️'} ${esc(a.msg)}<button class="x" onclick="this.parentNode.remove()">×</button></div>`).join('');
+  box.innerHTML = items.map(a => `<div class="banner ${good(a) ? 'ok' : 'warn'}">${good(a) ? '✅' : '⚠️'} ${esc(a.msg)}<button class="x" aria-label="关闭提示" data-alert="${esc(alertKey(a))}">×</button></div>`).join('');
 }
+$('alertBox').addEventListener('click', e => { const b = e.target.closest('[data-alert]'); if (b) dismissAlert(b.dataset.alert); });
 
 function renderDetect() {
   const d = ST.detect; if (!d) return;

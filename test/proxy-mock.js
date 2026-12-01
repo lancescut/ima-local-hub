@@ -23,6 +23,13 @@ function startMockOllama(port) {
         const allText = (n.messages || []).map(m => m.content || '').join(' ');
         const stream = n.stream !== false;
         let items;
+        if (allText.includes('__ABORT_MID__') && stream) {
+          // 输出一段内容后直接断开连接，模拟 Ollama 崩溃或网络中断。
+          res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+          res.write(JSON.stringify({ message: { content: '前半段' } }) + '\n');
+          setTimeout(() => res.socket.destroy(), 50);
+          return;
+        }
         if (allText.includes('__SPLIT_UTF8__') && stream) {
           // 把一个汉字的 UTF-8 字节拆进两个网络块，验证代理按字符而不是按块解码。
           const line = Buffer.from(JSON.stringify({ message: { content: '中文分块' } }) + '\n');

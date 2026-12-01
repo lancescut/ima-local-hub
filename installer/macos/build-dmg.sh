@@ -21,6 +21,10 @@ cp -r "$ROOT/lib" "$ROOT/public" "$ROOT/docs" "$RES/app/"
 cp "$ROOT/installer/macos/ImaLocalHub-launcher.sh" "$APP/Contents/MacOS/ImaLocalHub"
 chmod +x "$APP/Contents/MacOS/ImaLocalHub"
 cp "$ROOT/installer/macos/Info.plist" "$APP/Contents/Info.plist"
+# 版本号唯一来源为 package.json
+APP_VERSION="$(node -p "require('$ROOT/package.json').version")"
+plutil -replace CFBundleVersion -string "$APP_VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APP/Contents/Info.plist"
 # 3) 内嵌 Node 运行时（只取 node 单文件，流式解出，避免解压整个发行包占满磁盘）
 curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v${NODE_VER}/node-v${NODE_VER}-darwin-${ARCH}.tar.gz"
 node "$ROOT/scripts/verify-runtime.js" "node-v${NODE_VER}-darwin-${ARCH}.tar.gz" /tmp/node.tar.gz
@@ -44,8 +48,9 @@ fi
 # 5) 桌面说明
 cat > "$STAGE/安装说明.txt" <<'EOF'
 ImaLocalHub 安装（macOS）
-1. 把 ImaLocalHub.app 拖入「应用程序」文件夹
-2. 双击打开（首次如提示安全验证，右键→打开）
+1. 把 ImaLocalHub.app 拖入「应用程序」文件夹（不要直接在本窗口中运行）
+2. 双击打开。本应用未经 Apple 公证，首次会被拦截：
+   打开「系统设置 → 隐私与安全性」，在底部找到 ImaLocalHub，点「仍要打开」
 3. 浏览器会自动打开管理页，按引导完成安装
 4. 完成后在 ima → 设置 → 模型管理 粘贴配置卡内容
 卸载：应用程序里删除 ImaLocalHub.app，并执行
@@ -56,4 +61,6 @@ ln -s /Applications "$STAGE/Applications"
 echo "=== disk before hdiutil ==="; df -h . | tail -1
 hdiutil create -volname "ImaLocalHub" -srcfolder "$STAGE" -ov -format UDZO "$OUT"
 rm -rf "$STAGE"
+# 与 Windows 安装包相同格式的校验文件：<sha256>  <文件名>
+( cd "$(dirname "$OUT")" && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
 echo "DMG built: $OUT"
